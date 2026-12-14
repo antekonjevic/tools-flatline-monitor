@@ -50,7 +50,7 @@ class PingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "an unknown or replaced token gets a bare 404" do
-    get "/ping/#{@token.chop}x"
+    get "/ping/#{@token.chop}#{@token.end_with?("x") ? "y" : "x"}"
     assert_response :not_found
     assert_empty response.body
 
