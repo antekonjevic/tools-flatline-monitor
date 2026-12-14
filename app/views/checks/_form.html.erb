@@ -10,17 +10,26 @@
     </div>
   <% end %>
 
+  <%= form.hidden_field :kind if check.new_record? %>
+
   <div class="panel">
     <div class="form-grid">
       <div class="field">
         <%= form.label :name %>
-        <%= form.text_field :name, required: true, maxlength: 100, autofocus: check.new_record?, placeholder: "Acme shop" %>
+        <%= form.text_field :name, required: true, maxlength: 100, autofocus: check.new_record?, placeholder: check.heartbeat? ? "Backup server" : "Acme shop" %>
       </div>
 
-      <div class="field">
-        <%= form.label :url, "Address" %>
-        <%= form.url_field :url, required: true, maxlength: 2000, placeholder: "https://example.com", inputmode: "url", autocapitalize: "off", spellcheck: false %>
-      </div>
+      <% if check.website? %>
+        <div class="field">
+          <%= form.label :url, "Address" %>
+          <%= form.url_field :url, required: true, maxlength: 2000, placeholder: "https://example.com", inputmode: "url", autocapitalize: "off", spellcheck: false %>
+        </div>
+      <% else %>
+        <div class="field">
+          <%= form.label :interval_minutes, "How often it pings" %>
+          <%= form.select :interval_minutes, interval_options %>
+        </div>
+      <% end %>
     </div>
 
     <fieldset class="form-section">
@@ -37,28 +46,42 @@
           </datalist>
         </div>
 
-        <div class="field">
-          <%= form.label :interval_minutes, "How often to check" %>
-          <%= form.select :interval_minutes, interval_options %>
-        </div>
+        <% if check.website? %>
+          <div class="field">
+            <%= form.label :interval_minutes, "How often to check" %>
+            <%= form.select :interval_minutes, interval_options %>
+          </div>
 
-        <div class="field">
-          <%= form.label :required_phrase, "Text that must appear on the page" %>
-          <%= form.text_field :required_phrase, maxlength: 500, placeholder: "For example: Add to cart" %>
-          <p class="hint">If it's missing, the website counts as down, so a broken page doesn't pass as working. Matching is exact, including capital letters.</p>
-        </div>
+          <div class="field">
+            <%= form.label :required_phrase, "Text that must appear on the page" %>
+            <%= form.text_field :required_phrase, maxlength: 500, placeholder: "For example: Add to cart" %>
+            <p class="hint">If it's missing, the website counts as down, so a broken page doesn't pass as working. Matching is exact, including capital letters.</p>
+          </div>
 
-        <div class="field">
-          <%= form.label :failure_threshold, "Failed checks in a row before it counts as down" %>
-          <%= form.number_field :failure_threshold, min: 1, max: 10, step: 1, class: "narrow" %>
-          <p class="hint">After a failed check, Flatline checks again one minute later.</p>
-        </div>
+          <div class="field">
+            <%= form.label :expected_status, "Expected HTTP status" %>
+            <%= form.number_field :expected_status, min: 100, max: 599, step: 1, class: "narrow", placeholder: "Any below 400" %>
+            <p class="hint">Leave empty to count any status below 400 as up. Set it when the right answer is something else, like 426 from a WebSocket endpoint: then only that status is up. A 3xx status isn't followed.</p>
+          </div>
+
+          <div class="field">
+            <%= form.label :failure_threshold, "Failed checks in a row before it counts as down" %>
+            <%= form.number_field :failure_threshold, min: 1, max: 10, step: 1, class: "narrow" %>
+            <p class="hint">After a failed check, Flatline checks again one minute later.</p>
+          </div>
+        <% else %>
+          <div class="field">
+            <%= form.label :grace_minutes, "Grace, in minutes" %>
+            <%= form.number_field :grace_minutes, min: 0, max: Check::MAX_GRACE_MINUTES, step: 1, class: "narrow", placeholder: "Same as the period" %>
+            <p class="hint">Extra time after a ping is due before it counts as missing. Leave empty for the same as how often it pings.</p>
+          </div>
+        <% end %>
       </div>
     </fieldset>
   </div>
 
   <div class="form-actions">
-    <%= form.submit check.new_record? ? "Start watching" : "Save changes", class: "button" %>
+    <%= form.submit check.new_record? ? (check.heartbeat? ? "Add heartbeat" : "Start watching") : "Save changes", class: "button" %>
     <%= link_to "Cancel", check.new_record? ? root_path : check_path(check), class: "button button-quiet" %>
   </div>
 <% end %>

@@ -13,7 +13,7 @@
   <%= render "shared/system_status", setting: Setting.instance %>
 
   <% if @checks.empty? %>
-    <p class="muted">No websites are being watched yet.</p>
+    <p class="muted">Nothing is being watched yet.</p>
   <% else %>
     <ul class="board-list">
       <% @checks.each do |check| %>
@@ -22,7 +22,7 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span class="check-names">
               <strong class="check-name"><%= check.name %></strong>
-              <%= website_link(check, check.host_and_path, class: "check-url") %>
+              <%= website_link(check, check_target(check), class: "check-url") %>
             </span>
             <span class="board-status"><%= status_label(check.status) %></span>
           </div>

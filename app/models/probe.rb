@@ -27,10 +27,13 @@ class Probe
     TooManyRedirects, UnsupportedRedirect
   ].freeze
 
-  def initialize(url:, required_phrase: nil, timeout: Check::TIMEOUT,
+  # expected_status: when set, the check is up only if the final response
+  # has exactly that status. A 3xx expected status isn't followed.
+  def initialize(url:, required_phrase: nil, expected_status: nil, timeout: Check::TIMEOUT,
                  slow_after: Check::SLOW_RESPONSE, certificate_warning: Check::CERTIFICATE_WARNING)
     @url = url
     @required_phrase = required_phrase.presence
+    @expected_status = expected_status.presence&.to_i
     @timeout = timeout.to_f
     @slow_after = slow_after.to_f
     @certificate_warning = certificate_warning
@@ -54,7 +57,7 @@ class Probe
       loop do
         response, body = fetch(uri)
 
-        if response.is_a?(Net::HTTPRedirection) && response["location"].present?
+        if follow?(response)
           raise TooManyRedirects if redirects >= MAX_REDIRECTS
 
           redirects += 1
@@ -96,14 +99,25 @@ class Probe
       end
     end
 
+    def follow?(response)
+      return false if @expected_status&.between?(300, 399)
+
+      response.is_a?(Net::HTTPRedirection) && response["location"].present?
+    end
+
     def read_body?(response)
-      @required_phrase && !response.is_a?(Net::HTTPRedirection) && response.code.to_i < 400
+      return false unless @required_phrase
+      return response.code.to_i == @expected_status if @expected_status
+
+      !response.is_a?(Net::HTTPRedirection) && response.code.to_i < 400
     end
 
     def evaluate(response, body)
       status = response.code.to_i
 
-      if status >= 400
+      if @expected_status && status != @expected_status
+        result("down", "HTTP #{status}, expected #{@expected_status}", status)
+      elsif !@expected_status && status >= 400
         result("down", "HTTP #{status} #{response.message}".strip, status)
       elsif @required_phrase && !text(body).include?(@required_phrase)
         result("down", "Required text “#{@required_phrase}” not found on the page", status)

@@ -8,10 +8,14 @@
         <p class="totals"><%= totals_line(@checks) %></p>
       <% end %>
     </div>
-    <%= link_to "Add website", new_check_path, class: "button" %>
+    <div class="actions">
+      <%= link_to "Add heartbeat", new_check_path(kind: "heartbeat"), class: "button button-quiet" %>
+      <%= link_to "Add website", new_check_path, class: "button" %>
+    </div>
   </div>
 
   <%= render "shared/system_status", setting: Setting.instance %>
+  <%= render "alerts/failures" %>
 
   <% if @checks.empty? %>
     <div class="empty">

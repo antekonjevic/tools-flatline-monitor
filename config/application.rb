@@ -4,10 +4,10 @@ require "rails"
 # Pick the frameworks you want:
 require "active_model/railtie"
 require "active_job/railtie"
+require "action_mailer/railtie"
 require "active_record/railtie"
 # require "active_storage/engine"
 require "action_controller/railtie"
-# require "action_mailer/railtie"
 # require "action_mailbox/engine"
 # require "action_text/engine"
 require "action_view/railtie"
@@ -39,5 +39,9 @@ module Flatline
     # Let running checks finish before the worker stops during a deploy.
     # A check gives up after 30 seconds, so this leaves room to spare.
     config.solid_queue.shutdown_timeout = 40.seconds
+
+    # Alerts by email; the SMTP server comes from flatline.env with each
+    # message (see Flatline::Alerts and AlertMailer).
+    config.action_mailer.delivery_method = :smtp
   end
 end

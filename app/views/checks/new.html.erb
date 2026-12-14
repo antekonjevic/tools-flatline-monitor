@@ -1,8 +1,17 @@
-<% content_for :title, "Add website" %>
+<% if @check.heartbeat? %>
+  <% content_for :title, "Add heartbeat" %>
 
-<header class="page-header">
-  <h1>Add a website</h1>
-  <p class="lede">Flatline starts checking it as soon as you save.</p>
-</header>
+  <header class="page-header">
+    <h1>Add a heartbeat</h1>
+    <p class="lede">For a server or a scheduled job that pings Flatline. If the pings stop, or one reports a failure, it counts as down. After saving you get its ping URL.</p>
+  </header>
+<% else %>
+  <% content_for :title, "Add website" %>
+
+  <header class="page-header">
+    <h1>Add a website</h1>
+    <p class="lede">Flatline starts checking it as soon as you save. For a server that should report to Flatline instead, <%= link_to "add a heartbeat", new_check_path(kind: "heartbeat") %>.</p>
+  </header>
+<% end %>
 
 <%= render "form", check: @check %>

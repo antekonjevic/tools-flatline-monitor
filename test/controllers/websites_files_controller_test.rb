@@ -33,6 +33,20 @@ class WebsitesFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, Check.count
   end
 
+  test "counts websites and heartbeats separately" do
+    sign_in
+    create_check(name: "Shop", url: "https://shop.example.com")
+    create_heartbeat(name: "Backup server")
+
+    get websites_file_path
+    assert_select "a", text: "Download 1 website and 1 heartbeat"
+
+    post websites_file_path, params: { file: upload([ { name: "Blog", url: "https://blog.example.com" },
+                                                      { kind: "heartbeat", name: "Backup server" } ]) }
+
+    assert_equal "Imported 1 website and 1 heartbeat: 1 added, 1 unchanged.", flash[:notice]
+  end
+
   test "shows what's wrong with a file and imports nothing" do
     sign_in
 

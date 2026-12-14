@@ -14,6 +14,25 @@ class BoardsControllerTest < ActionDispatch::IntegrationTest
     assert_select "form", count: 0
   end
 
+  test "shows heartbeats without their ping token" do
+    heartbeat = create_heartbeat(name: "Relay server")
+    heartbeat.ping!
+
+    get board_path(token: Setting.instance.board_token)
+
+    assert_select ".check-name", "Relay server"
+    assert_select "span.check-url", "Heartbeat, every 5 minutes"
+    assert_no_match heartbeat.ping_token, response.body
+  end
+
+  test "never shows alert failures" do
+    Alert.create!(kind: "test", channel: "email", title: "t", body: "b", status: "failed", error: "Net::SMTPAuthenticationError: 535")
+
+    get board_path(token: Setting.instance.board_token)
+
+    assert_no_match "SMTP", response.body
+  end
+
   test "doesn't leak the link and stays out of search engines" do
     get board_path(token: Setting.instance.board_token)
 

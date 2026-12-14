@@ -1,0 +1,68 @@
+<% content_for :title, "Alerts" %>
+
+<header class="page-header">
+  <h1>Alerts</h1>
+  <p class="lede">Flatline sends a message when a check goes down and when it comes back up, and one when a certificate has less than <%= Check::CERTIFICATE_WARNING.in_days.to_i %> days left. Paused and pending checks send nothing. Every alert goes to each channel that's set up.</p>
+</header>
+
+<%= render "alerts/failures" %>
+
+<section class="panel">
+  <h2>Channels</h2>
+  <dl class="facts">
+    <% @channels.each do |channel, sender| %>
+      <div>
+        <dt><%= channel == "email" ? "Email" : "ntfy" %></dt>
+        <dd><%= sender.configured? ? "On, #{sender.description}" : "Off" %></dd>
+      </div>
+    <% end %>
+    <div>
+      <dt>Reminders while down</dt>
+      <dd><% if (interval = Flatline::Alerts.reminder_interval) %>Every <%= short_duration(interval) %><% else %>Off<% end %></dd>
+    </div>
+    <div>
+      <dt>Daily summary</dt>
+      <dd><% if (hour, minute = Flatline::Alerts.daily_summary_at) %>At <%= format("%02d:%02d", hour, minute) %> (<%= Time.zone.tzinfo.identifier %>)<% else %>Off<% end %></dd>
+    </div>
+  </dl>
+  <p class="hint">These are set in <code>flatline.env</code> on the server; see Configuration in the README. Restart both services after changing them.</p>
+</section>
+
+<section class="panel panel-row">
+  <div>
+    <h2>Send a test alert</h2>
+    <p>Sends one message to every channel that's set up, to check that alerts reach you.</p>
+  </div>
+  <%= button_to "Send test alert", alerts_path, class: "button" %>
+</section>
+
+<section class="panel">
+  <h2>Recent alerts</h2>
+  <% if @alerts.any? %>
+    <div class="table-wrap">
+      <table class="table table-compact">
+        <thead><tr><th>Time</th><th>Alert</th><th>Channel</th><th>Sent</th></tr></thead>
+        <tbody>
+          <% @alerts.each do |alert| %>
+            <tr>
+              <td><%= format_time(alert.created_at, :full) %></td>
+              <td><% if alert.check %><%= link_to alert.title, check_path(alert.check) %><% else %><%= alert.title %><% end %></td>
+              <td><%= alert.channel %></td>
+              <td>
+                <% if alert.sent? %>
+                  <span class="badge badge-up">Sent</span>
+                <% elsif alert.failed? %>
+                  <span class="badge badge-down">Failed</span> <%= alert.error %>
+                <% else %>
+                  <span class="badge badge-pending">Sending</span><% if alert.error %> retrying after: <%= alert.error %><% end %>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% else %>
+    <p class="muted">No alerts have been sent yet.</p>
+  <% end %>
+</section>

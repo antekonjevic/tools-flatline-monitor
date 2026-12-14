@@ -10,7 +10,25 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_23_075135) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_13_090000) do
+  create_table "alerts", force: :cascade do |t|
+    t.integer "check_id"
+    t.string "kind", null: false
+    t.string "channel", null: false
+    t.string "title", null: false
+    t.text "body", null: false
+    t.string "url"
+    t.boolean "urgent", default: false, null: false
+    t.string "status", default: "pending", null: false
+    t.integer "attempts", default: 0, null: false
+    t.string "error"
+    t.datetime "sent_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["check_id"], name: "index_alerts_on_check_id"
+    t.index ["created_at"], name: "index_alerts_on_created_at"
+  end
+
   create_table "check_results", force: :cascade do |t|
     t.integer "check_id", null: false
     t.datetime "checked_at", null: false
@@ -43,7 +61,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_075135) do
     t.datetime "accounted_until"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "kind", default: "website", null: false
+    t.integer "expected_status"
+    t.integer "grace_minutes"
+    t.string "ping_token"
+    t.string "ping_token_digest"
+    t.datetime "last_ping_at"
+    t.datetime "last_ping_request_at"
+    t.datetime "alerted_at"
+    t.datetime "cert_alerted_for"
     t.index ["next_check_at"], name: "index_checks_on_next_check_at"
+    t.index ["ping_token_digest"], name: "index_checks_on_ping_token_digest", unique: true
     t.index ["status"], name: "index_checks_on_status"
   end
 
@@ -73,8 +101,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_075135) do
     t.datetime "last_tick_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.date "last_daily_summary_on"
   end
 
+  add_foreign_key "alerts", "checks", on_delete: :nullify
   add_foreign_key "check_results", "checks", on_delete: :cascade
   add_foreign_key "daily_summaries", "checks", on_delete: :cascade
   add_foreign_key "down_periods", "checks", on_delete: :cascade

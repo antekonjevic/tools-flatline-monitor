@@ -16,8 +16,12 @@ class Setting < ApplicationRecord
     setting.update!(offline_since: at) unless setting.offline?
   end
 
-  def self.mark_online!
-    where.not(offline_since: nil).update_all(offline_since: nil, updated_at: Time.current)
+  # Back online after being offline: pings may not have reached Flatline in
+  # the meantime, so every heartbeat gets a fresh window.
+  def self.mark_online!(at = Time.current)
+    came_back = where.not(offline_since: nil).update_all(offline_since: nil, updated_at: at).positive?
+    Check.give_heartbeats_time!(at) if came_back
+    came_back
   end
 
   def self.tick!(at = Time.current)

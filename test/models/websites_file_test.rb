@@ -15,7 +15,8 @@ class WebsitesFileTest < ActiveSupport::TestCase
     assert_equal 1, data["flatline"]
     assert_equal [ "Shop", "Blog" ], data["websites"].map { it["name"] }
     assert_equal({ "name" => "Shop", "url" => "https://shop.example.com", "group" => "Acme", "interval_minutes" => 15,
-      "required_text" => "Add to cart", "failures_before_down" => 3, "paused" => false }, data["websites"].first)
+      "required_text" => "Add to cart", "expected_status" => nil, "failures_before_down" => 3, "paused" => false },
+      data["websites"].first)
     assert data["websites"].last["paused"]
   end
 
@@ -129,6 +130,70 @@ class WebsitesFileTest < ActiveSupport::TestCase
       "Website 4 (C): \"paused\" must be true or false.",
       "Website 5 (D): the address (\"url\") is missing.",
       "Website 6: should be a set of settings, like the ones in an exported file."
+    ], errors
+  end
+
+  test "exports and imports the expected status" do
+    create_check(url: "https://relay.example.com", expected_status: 426)
+
+    assert_equal 426, JSON.parse(WebsitesFile.export)["websites"].sole["expected_status"]
+
+    import([ { url: "https://relay.example.com", expected_status: nil } ])
+    assert_nil Check.sole.expected_status
+
+    errors = import([ { url: "https://relay.example.com", expected_status: "426" } ]).errors
+    assert_equal [ "Website 1: \"expected_status\" must be a whole number." ], errors
+  end
+
+  test "exports heartbeats with their token" do
+    heartbeat = create_heartbeat(name: "Backup", group_name: "Acme", interval_minutes: 15)
+
+    entry = JSON.parse(WebsitesFile.export)["websites"].sole
+
+    assert_equal({ "kind" => "heartbeat", "name" => "Backup", "group" => "Acme", "period_minutes" => 15,
+      "grace_minutes" => 15, "token" => heartbeat.ping_token, "paused" => false }, entry)
+  end
+
+  test "a heartbeat export imports back unchanged, keeping its token" do
+    heartbeat = create_heartbeat(name: "Backup", interval_minutes: 5, grace_minutes: 10)
+    file = WebsitesFile.export
+
+    assert_equal 1, WebsitesFile.new(file).import.unchanged
+
+    heartbeat.destroy!
+    assert_equal 1, WebsitesFile.new(file).import.added
+    moved = Check.sole
+    assert_equal heartbeat.ping_token, moved.ping_token
+    assert_equal 10, moved.grace_minutes
+    assert moved.pending?
+  end
+
+  test "a heartbeat without a token gets a new one, and importing it again changes nothing" do
+    entries = [ { kind: "heartbeat", name: "Relay server", group: "Chat", period_minutes: 5, grace_minutes: 5 } ]
+
+    assert_equal 1, import(entries).added
+    heartbeat = Check.sole
+    assert heartbeat.heartbeat?
+    assert_match Check::PING_TOKEN_FORMAT, heartbeat.ping_token
+
+    assert_equal 1, import(entries).unchanged
+    assert_equal 1, Check.count
+  end
+
+  test "rejects bad heartbeat entries" do
+    errors = import([
+      { kind: "heartbeat", name: "A", period_minutes: 7 },
+      { kind: "heartbeat", name: "B", token: "short" },
+      { kind: "cron", name: "C" },
+      { kind: "heartbeat", name: "D", token: "a" * 32 },
+      { kind: "heartbeat", name: "E", token: "a" * 32 }
+    ]).errors
+
+    assert_equal [
+      "Heartbeat 1 (A): Check interval must be 1, 5, 15 or 60 minutes.",
+      "Heartbeat 2 (B): Ping token is invalid.",
+      "Website 3: \"kind\" must be \"website\" or \"heartbeat\".",
+      "Heartbeat 5 (E): its token appears more than once in the file."
     ], errors
   end
 

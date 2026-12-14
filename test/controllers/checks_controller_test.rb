@@ -100,6 +100,67 @@ class ChecksControllerTest < ActionDispatch::IntegrationTest
     assert check.reload.pending?
   end
 
+  test "adds a website with an expected status" do
+    post checks_path, params: { check: { name: "Relay", url: "https://relay.example.com/v1", interval_minutes: 5,
+      expected_status: "426", required_phrase: "WebSocket", failure_threshold: 2 } }
+
+    assert_equal 426, Check.last.expected_status
+    get edit_check_path(Check.last)
+    assert_select "input[name='check[expected_status]'][value='426']"
+  end
+
+  test "adds a heartbeat and shows its ping URLs" do
+    get new_check_path(kind: "heartbeat")
+    assert_select "input[name='check[kind]'][value='heartbeat']"
+    assert_select "input[name='check[url]']", count: 0
+
+    assert_no_enqueued_jobs only: RunCheckJob do
+      post checks_path, params: { check: { kind: "heartbeat", name: "Relay server", group_name: "Chat",
+        interval_minutes: 5, grace_minutes: "", url: "https://ignored.example.com" } }
+    end
+
+    heartbeat = Check.last
+    assert heartbeat.heartbeat?
+    assert_equal "", heartbeat.url
+    assert_equal 5, heartbeat.grace_minutes
+    assert heartbeat.pending?
+
+    follow_redirect!
+    assert_select "input[value='http://www.example.com/ping/#{heartbeat.ping_token}']"
+    assert_select "input[value='http://www.example.com/ping/#{heartbeat.ping_token}/fail']"
+  end
+
+  test "edits a heartbeat's period and grace, but not its kind" do
+    heartbeat = create_heartbeat
+
+    patch check_path(heartbeat), params: { check: { interval_minutes: 15, grace_minutes: 30, kind: "website" } }
+
+    heartbeat.reload
+    assert heartbeat.heartbeat?
+    assert_equal 15, heartbeat.interval_minutes
+    assert_equal 30, heartbeat.grace_minutes
+  end
+
+  test "replaces a heartbeat's ping token" do
+    heartbeat = create_heartbeat
+    old = heartbeat.ping_token
+
+    patch check_ping_token_path(heartbeat)
+
+    assert_redirected_to check_path(heartbeat)
+    assert_not_equal old, heartbeat.reload.ping_token
+  end
+
+  test "the overview shows heartbeats without their token" do
+    heartbeat = create_heartbeat(name: "Relay server", interval_minutes: 5)
+
+    get root_path
+
+    assert_select ".check-url", "Heartbeat, every 5 minutes"
+    assert_select ".check-state-line", "Waiting for the first ping"
+    assert_no_match heartbeat.ping_token, response.body
+  end
+
   test "removes a website with its history" do
     check = create_check
     check.results.create!(checked_at: Time.current, outcome: "up")

@@ -94,6 +94,43 @@ class ProbeTest < ActiveSupport::TestCase
     assert_match "Slow response", result.message
   end
 
+  test "an expected status other than 2xx is up, with the required text in its body" do
+    relay = "https://relay.example.com/v1"
+    probe = Probe.new(url: relay, expected_status: 426, required_phrase: "WebSocket")
+
+    stub_request(:get, relay).to_return(status: [ 426, "Upgrade Required" ], body: "This is a WebSocket endpoint")
+    assert probe.call.up?
+
+    stub_request(:get, relay).to_return(status: 200, body: "WebSocket")
+    result = probe.call
+    assert result.down?
+    assert_equal "HTTP 200, expected 426", result.message
+
+    stub_request(:get, relay).to_return(status: [ 502, "Bad Gateway" ], body: "WebSocket")
+    assert_equal "HTTP 502, expected 426", probe.call.message
+
+    stub_request(:get, relay).to_return(status: 426, body: "Upgrade Required")
+    result = probe.call
+    assert result.down?
+    assert_match "Required text “WebSocket” not found", result.message
+  end
+
+  test "an expected status applies to the response after redirects" do
+    stub_request(:get, "https://example.com/old").to_return(status: 301, headers: { "Location" => "/new" })
+    stub_request(:get, "https://example.com/new").to_return(status: 204)
+
+    assert Probe.new(url: "https://example.com/old", expected_status: 204).call.up?
+  end
+
+  test "an expected 3xx status is not followed" do
+    stub_request(:get, "https://example.com/").to_return(status: 302, headers: { "Location" => "/login" }, body: "Redirecting")
+
+    result = Probe.new(url: "https://example.com/", expected_status: 302, required_phrase: "Redirecting").call
+
+    assert result.up?
+    assert_not_requested :get, "https://example.com/login"
+  end
+
   test "bugs in Flatline are raised, not blamed on the website" do
     stub_request(:get, "https://example.com/").to_raise(ArgumentError)
 

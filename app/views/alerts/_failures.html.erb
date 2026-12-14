@@ -1,0 +1,9 @@
+<%# Admin only (never on the board): alerts that couldn't be sent lately. %>
+<% failures = Alert.recent_failures.group(:channel).count %>
+<% if failures.any? %>
+  <p class="banner banner-stalled" role="alert">
+    <strong>Some alerts couldn't be sent.</strong>
+    In the last day: <%= failures.map { |channel, count| "#{pluralize(count, "alert")} by #{channel}" }.to_sentence %>.
+    <%= link_to "See Alerts", alerts_path %>.
+  </p>
+<% end %>

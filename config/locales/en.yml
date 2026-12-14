@@ -6,6 +6,7 @@ en:
     formats:
       full: "%b %-d %Y, %H:%M:%S %Z"
       history: "%b %-d %Y, %H:%M"
+      alert: "%b %-d %Y, %H:%M %Z"
       clock: "%H:%M"
   activerecord:
     attributes:
@@ -15,3 +16,6 @@ en:
         interval_minutes: "Check interval"
         required_phrase: "Required text"
         failure_threshold: "Failed checks before down"
+        expected_status: "Expected status"
+        grace_minutes: "Grace"
+        ping_token: "Ping token"

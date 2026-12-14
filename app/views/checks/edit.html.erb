@@ -3,7 +3,7 @@
 <p class="breadcrumb"><%= link_to "← #{@check.name}", check_path(@check) %></p>
 
 <header class="page-header">
-  <h1>Edit website</h1>
+  <h1>Edit <%= @check.heartbeat? ? "heartbeat" : "website" %></h1>
 </header>
 
 <%= render "form", check: @check %>

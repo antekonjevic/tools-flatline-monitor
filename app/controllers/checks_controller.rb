@@ -14,14 +14,17 @@ class ChecksController < ApplicationController
   end
 
   def new
-    @check = Check.new(interval_minutes: Check::DEFAULT_INTERVAL, failure_threshold: Check::DEFAULT_FAILURE_THRESHOLD)
+    @check = Check.new(kind: params[:kind].presence_in(Check::KINDS) || "website",
+      interval_minutes: Check::DEFAULT_INTERVAL, failure_threshold: Check::DEFAULT_FAILURE_THRESHOLD)
   end
 
   def create
-    @check = Check.new(check_params)
+    @check = Check.new(kind: params.dig(:check, :kind).presence_in(Check::KINDS) || "website")
+    @check.assign_attributes(check_params)
 
     if @check.save
-      redirect_to @check, notice: "Flatline is now watching #{@check.name}."
+      notice = @check.heartbeat? ? "#{@check.name} is ready. Point its server at the ping URL below." : "Flatline is now watching #{@check.name}."
+      redirect_to @check, notice:
     else
       render :new, status: :unprocessable_content
     end
@@ -49,7 +52,12 @@ class ChecksController < ApplicationController
       @check = Check.find(params[:id])
     end
 
+    # The kind is set when a check is added and never changes.
     def check_params
-      params.expect(check: %i[name url group_name interval_minutes required_phrase failure_threshold])
+      if @check.heartbeat?
+        params.expect(check: %i[name group_name interval_minutes grace_minutes])
+      else
+        params.expect(check: %i[name url group_name interval_minutes required_phrase expected_status failure_threshold])
+      end
     end
 end

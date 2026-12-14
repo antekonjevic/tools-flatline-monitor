@@ -8,12 +8,13 @@
 <div class="panel-grid">
   <section class="panel">
     <h2>Export</h2>
-    <p>Download every website's settings as a JSON file, as a backup or to move them to another copy of Flatline. It includes each website's name, address, group, check interval, required text, failed checks before down, and whether it's paused. History and the board link aren't included.</p>
+    <p>Download every website's and heartbeat's settings as a JSON file, as a backup or to move them to another copy of Flatline. It includes each website's name, address, group, check interval, required text, expected status, failed checks before down, and whether it's paused. History and the board link aren't included.</p>
+    <p><strong>Keep the file secret:</strong> it includes each heartbeat's token, so that its ping URLs keep working after a move.</p>
     <div class="panel-action">
-      <% if @count.positive? %>
-        <%= link_to "Download #{pluralize(@count, "website")}", websites_file_path(format: :json), class: "button", data: { turbo: false } %>
+      <% if (@websites + @heartbeats).positive? %>
+        <%= link_to "Download #{count_of_checks(websites: @websites, heartbeats: @heartbeats)}", websites_file_path(format: :json), class: "button", data: { turbo: false } %>
       <% else %>
-        <p class="muted">There are no websites to export yet.</p>
+        <p class="muted">There is nothing to export yet.</p>
       <% end %>
     </div>
   </section>
@@ -21,7 +22,7 @@
   <section class="panel">
     <h2>Import</h2>
     <ul class="plain-list">
-      <li>Websites are matched by address. A website already in Flatline gets the settings from the file.</li>
+      <li>Websites are matched by address, heartbeats by token. One already in Flatline gets the settings from the file.</li>
       <li>Websites that are new are added and checked straight away.</li>
       <li>Websites that aren't in the file are left as they are. Nothing is removed.</li>
       <li>If anything in the file is wrong, nothing is changed.</li>

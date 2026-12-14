@@ -14,7 +14,9 @@ module ApplicationHelper
   # "Up for 3 days", "Down for 12 minutes", "Waiting for the first check"
   def status_with_duration(check)
     if check.pending? || check.status_changed_at.nil?
-      return check.consecutive_failures.positive? ? "Not confirmed yet" : "Waiting for the first check"
+      return "Not confirmed yet" if check.consecutive_failures.positive?
+
+      return check.heartbeat? ? "Waiting for the first ping" : "Waiting for the first check"
     end
 
     "#{status_label(check.status)} for #{distance_of_time_in_words(check.status_changed_at, Time.current)}"
@@ -96,11 +98,27 @@ module ApplicationHelper
     Check.maximum(:last_checked_at)
   end
 
+  # "3 websites", "1 heartbeat", "3 websites and 1 heartbeat"
+  def count_of_checks(websites:, heartbeats:)
+    parts = []
+    parts << pluralize(websites, "website") if websites.positive? || heartbeats.zero?
+    parts << pluralize(heartbeats, "heartbeat") if heartbeats.positive?
+    parts.to_sentence
+  end
+
+  # The second line under a check's name: its address, or what kind of
+  # heartbeat it is. (Never a heartbeat's ping URL: that's a secret.)
+  def check_target(check)
+    return check.host_and_path if check.website?
+
+    "Heartbeat, #{interval_options.to_h.invert.fetch(check.interval_minutes, "every #{check.interval_minutes} minutes").downcase}"
+  end
+
   # Links to a watched website. Addresses are validated as http(s) on save;
   # this guards the href again. No referrer, so the board's secret link
   # never reaches the website.
   def website_link(check, text = check.url, **options)
-    return text unless check.url.to_s.match?(%r{\Ahttps?://}i)
+    return (options[:class] ? tag.span(text, class: options[:class]) : text) unless check.url.to_s.match?(%r{\Ahttps?://}i)
 
     tag.a(text, href: check.url, rel: "noopener noreferrer", target: "_blank", **options)
   end

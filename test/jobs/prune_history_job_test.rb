@@ -15,4 +15,13 @@ class PruneHistoryJobTest < ActiveJob::TestCase
     assert_not DownPeriod.exists?(old_period.id)
     assert DownPeriod.exists?(ongoing.id)
   end
+  test "deletes alerts older than six months" do
+    old = Alert.create!(kind: "test", channel: "email", title: "t", body: "b", created_at: 7.months.ago)
+    recent = Alert.create!(kind: "test", channel: "email", title: "t", body: "b", created_at: 5.months.ago)
+
+    PruneHistoryJob.perform_now
+
+    assert_not Alert.exists?(old.id)
+    assert Alert.exists?(recent.id)
+  end
 end

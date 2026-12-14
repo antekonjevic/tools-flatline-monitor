@@ -5,15 +5,21 @@
 #     "exported_at": "2026-11-23T09:00:00Z",
 #     "websites": [
 #       { "name": "Acme shop", "url": "https://shop.example.com", "group": "Acme",
-#         "interval_minutes": 5, "required_text": "Add to cart",
-#         "failures_before_down": 2, "paused": false }
+#         "interval_minutes": 5, "required_text": "Add to cart", "expected_status": null,
+#         "failures_before_down": 2, "paused": false },
+#       { "kind": "heartbeat", "name": "Backup server", "group": "Acme",
+#         "period_minutes": 60, "grace_minutes": 60, "token": "…", "paused": false }
 #     ]
 #   }
 #
-# Importing matches websites by address: matching ones get the file's
-# settings, new ones are added, and websites missing from the file are left
-# alone. A key left out keeps the current value (or the default for a new
-# website). If any entry is invalid, nothing changes.
+# Importing matches websites by address, and heartbeats by token (or, without
+# one, by name and group): matching ones get the file's settings, new ones are
+# added, and checks missing from the file are left alone. A key left out
+# keeps the current value (or the default for a new one); a heartbeat without
+# a token gets a new one. If any entry is invalid, nothing changes.
+#
+# Heartbeat tokens are in the file so that moving Flatline keeps every ping
+# URL working, which makes an export secret.
 class WebsitesFile
   VERSION = 1
   MAX_BYTES = 1.megabyte
@@ -26,12 +32,22 @@ class WebsitesFile
     "group" => :group_name,
     "interval_minutes" => :interval_minutes,
     "required_text" => :required_phrase,
+    "expected_status" => :expected_status,
     "failures_before_down" => :failure_threshold
   }.freeze
 
-  TEXT_FIELDS = %w[name url group required_text].freeze
+  HEARTBEAT_FIELDS = {
+    "name" => :name,
+    "group" => :group_name,
+    "period_minutes" => :interval_minutes,
+    "grace_minutes" => :grace_minutes,
+    "token" => :ping_token
+  }.freeze
 
-  Result = Data.define(:added, :updated, :unchanged, :errors) do
+  TEXT_FIELDS = %w[name url group required_text token].freeze
+  NUMBER_FIELDS = %w[expected_status period_minutes grace_minutes].freeze
+
+  Result = Data.define(:added, :updated, :unchanged, :heartbeats, :errors) do
     def success? = errors.empty?
     def total = added + updated + unchanged
   end
@@ -39,7 +55,12 @@ class WebsitesFile
   def self.export(checks = Check.all)
     websites = checks.sort_by { |check| [ check.group_name ? 0 : 1, check.group_name.to_s.downcase, check.name.downcase ] }
       .map do |check|
-        FIELDS.to_h { |key, attribute| [ key, check.public_send(attribute) ] }.merge("paused" => check.paused?)
+        if check.heartbeat?
+          { "kind" => "heartbeat" }.merge(HEARTBEAT_FIELDS.to_h { |key, attribute| [ key, check.public_send(attribute) ] })
+            .merge("grace_minutes" => check.grace.in_minutes.to_i, "paused" => check.paused?)
+        else
+          FIELDS.to_h { |key, attribute| [ key, check.public_send(attribute) ] }.merge("paused" => check.paused?)
+        end
       end
 
     JSON.pretty_generate("flatline" => VERSION, "exported_at" => Time.current.utc.iso8601, "websites" => websites) + "\n"
@@ -65,7 +86,8 @@ class WebsitesFile
       plans.each { |check, paused| counts[apply(check, paused)] += 1 }
     end
 
-    Result.new(added: counts[:added], updated: counts[:updated], unchanged: counts[:unchanged], errors: [])
+    Result.new(added: counts[:added], updated: counts[:updated], unchanged: counts[:unchanged],
+      heartbeats: plans.count { |check, _| check.heartbeat? }, errors: [])
   end
 
   private
@@ -104,12 +126,32 @@ class WebsitesFile
         return
       end
 
+      kind = entry.fetch("kind", "website")
+      unless kind.in?(Check::KINDS)
+        @errors << "#{label}: \"kind\" must be \"website\" or \"heartbeat\"."
+        return
+      end
+      label = "Heartbeat #{index + 1}" if kind == "heartbeat"
+
       label = "#{label} (#{entry["name"]})" if entry["name"].is_a?(String) && entry["name"].present?
 
       if (wrong = TEXT_FIELDS.find { |key| !entry[key].nil? && !entry[key].is_a?(String) })
         @errors << "#{label}: \"#{wrong}\" must be text."
         return
       end
+
+      if (wrong = NUMBER_FIELDS.find { |key| !entry[key].nil? && !entry[key].is_a?(Integer) })
+        @errors << "#{label}: \"#{wrong}\" must be a whole number."
+        return
+      end
+
+      paused = entry["paused"]
+      unless paused.nil? || paused == true || paused == false
+        @errors << "#{label}: \"paused\" must be true or false."
+        return
+      end
+
+      return plan_heartbeat(entry, label, paused) if kind == "heartbeat"
 
       url = Check.normalize_value_for(:url, entry["url"].to_s)
 
@@ -121,13 +163,7 @@ class WebsitesFile
         return
       end
 
-      paused = entry["paused"]
-      unless paused.nil? || paused == true || paused == false
-        @errors << "#{label}: \"paused\" must be true or false."
-        return
-      end
-
-      check = Check.where(url: url).order(:id).first ||
+      check = Check.websites.where(url: url).order(:id).first ||
         Check.new(interval_minutes: Check::DEFAULT_INTERVAL, failure_threshold: Check::DEFAULT_FAILURE_THRESHOLD)
       FIELDS.each do |key, attribute|
         check.public_send(:"#{attribute}=", entry[key]) if entry.key?(key)
@@ -137,6 +173,36 @@ class WebsitesFile
       check.errors.full_messages.each { |message| @errors << "#{label}: #{message}." }
 
       [ check, paused ]
+    end
+
+    def plan_heartbeat(entry, label, paused)
+      token = entry["token"].presence
+
+      if token && (@seen_tokens ||= Set.new).add?(token).nil?
+        @errors << "#{label}: its token appears more than once in the file."
+        return
+      end
+
+      check = (token ? Check.find_by_ping_token(token) : heartbeat_named(entry)) ||
+        Check.new(kind: "heartbeat", interval_minutes: Check::DEFAULT_INTERVAL)
+      HEARTBEAT_FIELDS.each do |key, attribute|
+        check.public_send(:"#{attribute}=", entry[key]) if entry.key?(key) && (key != "token" || token)
+      end
+
+      check.validate
+      check.errors.full_messages.each { |message| @errors << "#{label}: #{message}." }
+
+      [ check, paused ]
+    end
+
+    # A heartbeat without a token in the file: the one with the same name (and
+    # group, if the file gives one), so importing twice doesn't add it twice.
+    def heartbeat_named(entry)
+      return if entry["name"].blank?
+
+      heartbeats = Check.heartbeats.where(name: Check.normalize_value_for(:name, entry["name"]))
+      heartbeats = heartbeats.where(group_name: Check.normalize_value_for(:group_name, entry["group"].to_s)) if entry.key?("group")
+      heartbeats.order(:id).first
     end
 
     def apply(check, paused)
@@ -165,6 +231,6 @@ class WebsitesFile
     end
 
     def failure(errors)
-      Result.new(added: 0, updated: 0, unchanged: 0, errors:)
+      Result.new(added: 0, updated: 0, unchanged: 0, heartbeats: 0, errors:)
     end
 end

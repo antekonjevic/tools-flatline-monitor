@@ -7,7 +7,7 @@
     <div>
       <h1 class="check-title"><span class="status-dot" aria-hidden="true"></span> <%= @check.name %></h1>
       <p class="check-meta">
-        <%= website_link(@check, class: "check-address") %>
+        <% if @check.heartbeat? %>Heartbeat<% else %><%= website_link(@check, class: "check-address") %><% end %>
         <% if @check.group_name %>· <%= @check.group_name %><% end %>
       </p>
     </div>
@@ -35,20 +35,59 @@
       <p class="status-detail">Down since <%= format_time(period.started_at) %>: <%= period.reason %></p>
     <% elsif @check.last_message && !@check.up? %>
       <p class="status-detail"><%= @check.last_message %></p>
-    <% elsif @check.consecutive_failures.positive? %>
+    <% elsif @check.website? && @check.consecutive_failures.positive? %>
       <p class="status-detail">The last check failed (<%= @check.last_message %>). Rechecking every minute; it counts as down after <%= pluralize(@check.failure_threshold, "failed check") %> in a row.</p>
     <% end %>
 
-    <dl class="facts">
-      <div><dt>Last checked</dt><dd><%= time_ago_tag(@check.last_checked_at) %><% if @check.last_http_status %> · HTTP <%= @check.last_http_status %><% end %><% if @check.last_response_ms %> · <%= number_with_delimiter(@check.last_response_ms) %> ms<% end %></dd></div>
-      <div><dt>Checked</dt><dd><%= interval_options.to_h.invert.fetch(@check.interval_minutes).downcase %></dd></div>
-      <div><dt>Counts as down after</dt><dd><%= pluralize(@check.failure_threshold, "failed check") %> in a row</dd></div>
-      <div><dt>Required text</dt><dd><%= @check.required_phrase ? "“#{@check.required_phrase}”" : "None" %></dd></div>
-      <% if @check.cert_expires_at %>
-        <div><dt>Certificate expires</dt><dd><%= l(@check.cert_expires_at.to_date, format: :long) %></dd></div>
-      <% end %>
-    </dl>
+    <% if @check.heartbeat? %>
+      <dl class="facts">
+        <div><dt>Last ping</dt><dd><%= time_ago_tag(@check.last_ping_at) %></dd></div>
+        <div><dt>Expected</dt><dd><%= interval_options.to_h.invert.fetch(@check.interval_minutes).downcase %></dd></div>
+        <div><dt>Counts as missing after</dt><dd><%= short_duration(@check.ping_window) %> without a ping</dd></div>
+      </dl>
+    <% else %>
+      <dl class="facts">
+        <div><dt>Last checked</dt><dd><%= time_ago_tag(@check.last_checked_at) %><% if @check.last_http_status %> · HTTP <%= @check.last_http_status %><% end %><% if @check.last_response_ms %> · <%= number_with_delimiter(@check.last_response_ms) %> ms<% end %></dd></div>
+        <div><dt>Checked</dt><dd><%= interval_options.to_h.invert.fetch(@check.interval_minutes).downcase %></dd></div>
+        <div><dt>Counts as down after</dt><dd><%= pluralize(@check.failure_threshold, "failed check") %> in a row</dd></div>
+        <div><dt>Expected status</dt><dd><%= @check.expected_status || "Any below 400" %></dd></div>
+        <div><dt>Required text</dt><dd><%= @check.required_phrase ? "“#{@check.required_phrase}”" : "None" %></dd></div>
+        <% if @check.cert_expires_at %>
+          <div><dt>Certificate expires</dt><dd><%= l(@check.cert_expires_at.to_date, format: :long) %></dd></div>
+        <% end %>
+      </dl>
+    <% end %>
   </section>
+
+  <% if @check.heartbeat? %>
+    <section class="panel">
+      <h2>Ping URLs</h2>
+      <p>Have the server call the first URL when all is well, and send a failure with a short plain-text reason to the second. These URLs are secret: anyone who has them can report for this heartbeat.</p>
+
+      <label for="ping-url" class="label">All is well (GET or POST)</label>
+      <div class="copy-field" data-controller="copy">
+        <input id="ping-url" type="text" readonly value="<%= ping_url(token: @check.ping_token) %>" data-copy-target="source">
+        <button type="button" class="button" data-action="copy#copy" data-copy-target="button">Copy</button>
+      </div>
+
+      <label for="ping-failure-url" class="label">Something is wrong (POST, the body is the reason)</label>
+      <div class="copy-field" data-controller="copy">
+        <input id="ping-failure-url" type="text" readonly value="<%= ping_failure_url(token: @check.ping_token) %>" data-copy-target="source">
+        <button type="button" class="button" data-action="copy#copy" data-copy-target="button">Copy</button>
+      </div>
+
+      <p class="hint">For example: <code>curl -fsS -m 10 --data-binary "disk 91 % full" <var>failure-URL</var></code>. The reason is cut to 500 characters. More than one request a second is refused.</p>
+    </section>
+
+    <section class="panel panel-row">
+      <div>
+        <h2>Replace the ping URLs</h2>
+        <p>If the URLs end up with someone who shouldn't have them, replace them. The old ones stop working immediately, so update the server that pings.</p>
+      </div>
+      <%= button_to "Replace URLs", check_ping_token_path(@check), method: :patch, class: "button button-danger",
+            form: { data: { turbo_confirm: "Replace the ping URLs of #{@check.name}? The current ones will stop working immediately." } } %>
+    </section>
+  <% end %>
 
   <section class="panel">
     <div class="panel-head">
@@ -88,7 +127,7 @@
   </section>
 
   <section class="panel">
-    <h2>Recent checks</h2>
+    <h2><%= @check.heartbeat? ? "Recent pings" : "Recent checks" %></h2>
     <% if @results.any? %>
       <div class="table-wrap">
         <table class="table table-compact table-results">
@@ -106,7 +145,7 @@
         </table>
       </div>
     <% else %>
-      <p class="muted">No checks have finished yet.</p>
+      <p class="muted"><%= @check.heartbeat? ? "No pings have arrived yet." : "No checks have finished yet." %></p>
     <% end %>
   </section>
 </div>

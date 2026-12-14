@@ -3,6 +3,8 @@
 Flatline keeps watch over your websites and shows, at a glance, which ones are up and which are down. It covers availability only, with no analytics, incident reports or team features. It's free, you run your own copy, and it does one job.
 
 - An overview of every website: status, how long it's been that way, 90 days of daily bars and uptime
+- Heartbeats: a server or scheduled job pings Flatline, and silence or a reported failure counts as down
+- Alerts by email and ntfy when something goes down and comes back, plus an optional daily summary
 - Six months of history per website: when it went down, for how long and why
 - A secret, read-only board link to open on a phone or leave on a spare screen
 - Import and export of every website's settings as a JSON file
@@ -19,6 +21,8 @@ Built with Rails 8.1, SQLite and Solid Queue. No Node and no build step.
 - [Rolling back](#rolling-back)
 - [Configuration](#configuration)
 - [How checks work](#how-checks-work)
+- [Heartbeats](#heartbeats)
+- [Alerts](#alerts)
 - [Importing and exporting websites](#importing-and-exporting-websites)
 - [Development](#development)
 
@@ -102,7 +106,7 @@ Files on the server:
 
 Logs go to the system journal: `journalctl -u flatline-web -u flatline-jobs -f`.
 
-The JSON export under **Import & export** saves only website settings. To keep history too, back up the database. On the server, as the deploy user (`sudo -iu deploy`), run this, which is safe while Flatline runs:
+The JSON export under **Import & export** saves only settings (with heartbeat tokens, so keep it secret). To keep history too, back up the database. On the server, as the deploy user (`sudo -iu deploy`), run this, which is safe while Flatline runs:
 
 ```sh
 sqlite3 ~/flatline/shared/storage/production.sqlite3 ".backup '/home/deploy/flatline-backup.sqlite3'"
@@ -166,6 +170,15 @@ All settings live in `/home/deploy/flatline/shared/flatline.env`, which is never
 | `SECRET_KEY_BASE` | Rails' secret key, generated during install |
 | `FLATLINE_TIME_ZONE` | Time zone for showing times and counting days, e.g. `Europe/Amsterdam` (UTC by default) |
 | `FLATLINE_REPOSITORY_URL` | Optional. The repo linked from the `User-Agent` that checks send, so website owners can see what's visiting them. Set it to your fork's URL if you've changed how Flatline behaves; it defaults to the original repo. |
+| `FLATLINE_SMTP_HOST` | Optional. The SMTP server for email alerts, e.g. `smtp.example.com`. Email alerts are on when this, `FLATLINE_ALERT_FROM` and `FLATLINE_ALERT_TO` are set. |
+| `FLATLINE_SMTP_PORT` | Optional. `587` by default, which must offer STARTTLS; `465` uses TLS from the start. |
+| `FLATLINE_SMTP_USERNAME`, `FLATLINE_SMTP_PASSWORD` | Optional. The SMTP login, if the server needs one. |
+| `FLATLINE_ALERT_FROM` | The sender of email alerts, e.g. `Flatline <flatline@example.com>` |
+| `FLATLINE_ALERT_TO` | Who gets email alerts. Separate several addresses with commas. |
+| `FLATLINE_NTFY_URL` | Optional. Push alerts through [ntfy](https://ntfy.sh): the server and topic, e.g. `https://ntfy.sh/a-long-random-topic`. Anyone who knows a topic on ntfy.sh can read it, so make it hard to guess. |
+| `FLATLINE_NTFY_TOKEN` | Optional. An ntfy access token, for a server or topic that needs one. |
+| `FLATLINE_ALERT_REMINDER_HOURS` | Optional. While a check stays down, send a reminder every this many hours. Off by default. |
+| `FLATLINE_DAILY_SUMMARY_AT` | Optional. Send a short daily summary at this time, e.g. `08:00`, in `FLATLINE_TIME_ZONE`. Off by default. |
 
 Restart both services after changing it: `sudo systemctl restart flatline-web flatline-jobs`.
 
@@ -174,12 +187,52 @@ Restart both services after changing it: `sudo systemctl restart flatline-web fl
 - Every minute, a Solid Queue job queues every website that's due. Websites are checked every 1, 5, 15 or 60 minutes.
 - A check is an HTTP `GET` that follows up to 5 redirects and gives up after 30 seconds. It sends a `User-Agent` that names Flatline and links to this repo.
 - **Down:** DNS failure, refused or reset connection, timeout, invalid or expired certificate, HTTP status 400 or above, or the required text missing from the page. A website counts as down after a set number of failed checks in a row (2 by default). After a failed check, Flatline checks again one minute later.
+- **Expected status:** optional, for an address whose right answer isn't 2xx, like a WebSocket endpoint that answers a plain `GET` with `426 Upgrade Required`. When it's set, only that exact status is up; anything else is down (`HTTP 200, expected 426`). Required text is still looked for in that response's body. Redirects are followed as usual, unless the expected status is itself a 3xx: then the first response counts.
 - **Warning:** the website took more than 5 seconds, or its certificate expires within 14 days.
 - **Paused:** not checked; paused time doesn't count against uptime.
 - **Connection guard:** before a failure counts, Flatline contacts Cloudflare and Google. If it can reach neither, the failure is ignored and the overview and board say Flatline is offline.
 - Checks interrupted by a deploy or restart are thrown away, not counted as failures.
 - The overview and board always say when the last check ran, and warn if checking has stopped.
 - Every result is kept for 6 months, then deleted by a nightly job. Daily summaries keep the 90-day bars and uptime fast.
+
+## Heartbeats
+
+Some failures can't be seen from outside: a full disk, a stuck process behind a working web server, a backlog growing. For those, a script on the server checks itself and reports to Flatline. If the server dies, the reports stop, and that silence is the alert.
+
+Add one with **Add heartbeat** on the overview. Choose how often it pings (every 1, 5, 15 or 60 minutes, the *period*) and a *grace*: how much longer Flatline waits before a missing ping counts (by default the same as the period). Its page shows two secret URLs:
+
+| Request | Meaning | Answer |
+|---|---|---|
+| `GET` or `POST /ping/<token>` | All is well | `200`, body `ok` |
+| `POST /ping/<token>/fail` with a plain-text body | Something is wrong; the body says what | `200`, body `ok` |
+| Unknown or replaced token | | `404` |
+| A body over 10 KB | | `413` |
+| More than 1 request a second for one token | | `429` |
+
+```sh
+curl -fsS -m 10 https://status.example.com/ping/<token>
+curl -fsS -m 10 --data-binary "disk 91 % full" https://status.example.com/ping/<token>/fail
+```
+
+- **Up** on a success ping. **Down** at once on a failure ping, with its body (first 500 characters, without control characters) as the reason. **Down** when no ping arrives for period + grace, with the reason `No ping for <n> minutes`.
+- A new heartbeat stays **pending** until its first ping. **Paused** works as for websites.
+- **Flatline's own outages don't count.** After Flatline was stopped, restarted or offline (see the connection guard), every heartbeat gets a full period + grace before a missing ping can count.
+- History, bars, uptime, the board and alerts treat heartbeats like websites. The board never shows the ping URLs.
+- The token is at least 128 random bits. Replace it on the heartbeat's page if it leaks; the old URLs stop working at once. Ping URLs are kept out of Flatline's log.
+
+## Alerts
+
+Flatline sends a message when a check goes down and when it comes back up. Set up email, [ntfy](https://ntfy.sh) or both in `flatline.env` (see [Configuration](#configuration)); every alert goes to each one that's set up.
+
+- A check that stays down is alerted once. With `FLATLINE_ALERT_REMINDER_HOURS`, a reminder follows every that many hours while it stays down.
+- A certificate with less than 14 days left is alerted once, not on every check.
+- Paused and pending checks send nothing.
+- Each alert gives the check's name and group, down or up, since when, the reason and a link to its page. On ntfy, down alerts have high priority.
+- Alerts are sent by the job worker and retried for about five minutes. A channel that fails doesn't hold up the others; the failure shows under **Alerts** and on the overview.
+- **Alerts** in the admin area shows what's set up and recent alerts, and has a **Send test alert** button.
+- **Daily summary:** with `FLATLINE_DAILY_SUMMARY_AT`, a short message each day lists any check that's down or has a warning, or says all is well. If it doesn't arrive, Flatline itself is in trouble: that covers the one outage Flatline can't alert about, its own.
+
+Flatline should run on its own server, not on one it watches, or it goes down with what it watches. Preferably with a different provider.
 
 ## Importing and exporting websites
 
@@ -195,16 +248,28 @@ Under **Import & export** in the admin area you can download every website's set
       "group": "Acme",
       "interval_minutes": 5,
       "required_text": "Add to cart",
+      "expected_status": null,
       "failures_before_down": 2,
+      "paused": false
+    },
+    {
+      "kind": "heartbeat",
+      "name": "Backup server",
+      "group": "Acme",
+      "period_minutes": 60,
+      "grace_minutes": 60,
+      "token": "…",
       "paused": false
     }
   ]
 }
 ```
 
+- **The exported file is secret:** it holds every heartbeat's token, so that moving Flatline to another server keeps every ping URL working.
 - Websites are matched by `url`. Ones already in Flatline get the file's settings; new ones are added and checked straight away.
+- Heartbeats (`"kind": "heartbeat"`) are matched by `token`, or without one by `name` (and `group`, if given). A new heartbeat without a token gets a new one.
 - Websites that aren't in the file are left alone. Importing never removes anything.
-- Only `name` and `url` are needed for a new website. A key that's left out keeps its current value (or the default); `null` clears `group` or `required_text`.
+- Only `name` and `url` are needed for a new website, and only `kind` and `name` for a new heartbeat. A key that's left out keeps its current value (or the default); `null` clears `group`, `required_text` or `expected_status`.
 - If any entry is invalid, nothing is imported, and the page lists what to fix.
 - History, uptime and the board link aren't part of the file.
 
