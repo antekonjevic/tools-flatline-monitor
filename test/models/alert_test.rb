@@ -197,6 +197,26 @@ class AlertTest < ActiveSupport::TestCase
     end
   end
 
+  # Tests deliver to Action Mailer's test method, so this builds what real
+  # delivery uses: Action Mailer's SMTP defaults with Flatline's settings on top.
+  # Setting up the session doesn't connect.
+  test "an SMTP session can be set up, with TLS on port 465 and STARTTLS on 587" do
+    alert = Alert.new(kind: "test", channel: "email", title: "Flatline test alert", body: "Test")
+    previous = AlertMailer.delivery_method
+    AlertMailer.delivery_method = :smtp
+
+    { "465" => true, "587" => false }.each do |port, tls|
+      with_env(ALERT_ENV.merge("FLATLINE_SMTP_PORT" => port)) do
+        smtp = AlertMailer.alert(alert).message.delivery_method.send(:build_smtp_session)
+
+        assert_equal tls, smtp.tls?, "TLS on port #{port}"
+        assert_equal !tls, smtp.starttls_always?, "STARTTLS on port #{port}"
+      end
+    end
+  ensure
+    AlertMailer.delivery_method = previous
+  end
+
   test "ntfy topics can live under a path, and a token is sent as a bearer token" do
     with_env("FLATLINE_NTFY_URL" => "https://example.com/ntfy/alerts", "FLATLINE_NTFY_TOKEN" => "tk_secret") do
       stub = stub_request(:post, "https://example.com/ntfy/")

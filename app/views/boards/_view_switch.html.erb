@@ -1,0 +1,19 @@
+<%# Locals: current ("list" or "grid"). Plain links, so the choice lives in the URL and survives the auto-refresh. %>
+<nav class="view-switch" aria-label="Board layout">
+  <% { "list" => "List", "grid" => "Grid" }.each do |view, label| %>
+    <%= link_to board_path(token: params[:token], view: view), class: "view-option", title: label,
+                aria: { current: (view == current ? "page" : nil) } do %>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+        <% if view == "list" %>
+          <path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>
+        <% else %>
+          <rect x="2" y="2" width="5" height="5" rx="1"/>
+          <rect x="9" y="2" width="5" height="5" rx="1"/>
+          <rect x="2" y="9" width="5" height="5" rx="1"/>
+          <rect x="9" y="9" width="5" height="5" rx="1"/>
+        <% end %>
+      </svg>
+      <span class="sr-only"><%= label %></span>
+    <% end %>
+  <% end %>
+</nav>

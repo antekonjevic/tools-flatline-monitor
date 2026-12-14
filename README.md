@@ -173,12 +173,21 @@ All settings live in `/home/deploy/flatline/shared/flatline.env`, which is never
 | `FLATLINE_SMTP_HOST` | Optional. The SMTP server for email alerts, e.g. `smtp.example.com`. Email alerts are on when this, `FLATLINE_ALERT_FROM` and `FLATLINE_ALERT_TO` are set. |
 | `FLATLINE_SMTP_PORT` | Optional. `587` by default, which must offer STARTTLS; `465` uses TLS from the start. |
 | `FLATLINE_SMTP_USERNAME`, `FLATLINE_SMTP_PASSWORD` | Optional. The SMTP login, if the server needs one. |
-| `FLATLINE_ALERT_FROM` | The sender of email alerts, e.g. `Flatline <flatline@example.com>` |
+| `FLATLINE_ALERT_FROM` | The sender of email alerts, e.g. `'Flatline <flatline@example.com>'` (quoted: see below) |
 | `FLATLINE_ALERT_TO` | Who gets email alerts. Separate several addresses with commas. |
 | `FLATLINE_NTFY_URL` | Optional. Push alerts through [ntfy](https://ntfy.sh): the server and topic, e.g. `https://ntfy.sh/a-long-random-topic`. Anyone who knows a topic on ntfy.sh can read it, so make it hard to guess. |
 | `FLATLINE_NTFY_TOKEN` | Optional. An ntfy access token, for a server or topic that needs one. |
 | `FLATLINE_ALERT_REMINDER_HOURS` | Optional. While a check stays down, send a reminder every this many hours. Off by default. |
 | `FLATLINE_DAILY_SUMMARY_AT` | Optional. Send a short daily summary at this time, e.g. `08:00`, in `FLATLINE_TIME_ZONE`. Off by default. |
+
+The services read the file as a shell script, one `NAME='value'` per line. Put each value in single quotes, as the install script does: unquoted, a value with a space, `<`, `>`, `$` or `#` breaks the file, and both services then fail to start (the reason is in `journalctl -u flatline-web`). Check the file with `bash -n ~/flatline/shared/flatline.env` before restarting.
+
+```sh
+FLATLINE_SMTP_HOST='smtp.example.com'
+FLATLINE_SMTP_PORT='465'
+FLATLINE_ALERT_FROM='Flatline <flatline@example.com>'
+FLATLINE_ALERT_TO='you@example.com'
+```
 
 Restart both services after changing it: `sudo systemctl restart flatline-web flatline-jobs`.
 

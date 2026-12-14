@@ -41,6 +41,27 @@ class BoardsControllerTest < ActionDispatch::IntegrationTest
     assert_select "meta[name=robots][content*=noindex]"
   end
 
+  test "shows a list by default and a grid when asked" do
+    create_check(name: "Shop", url: "https://shop.example.com/")
+    token = Setting.instance.board_token
+
+    get board_path(token: token)
+    assert_select ".board-list"
+    assert_select ".bars rect", count: Check::BAR_DAYS
+    assert_select ".board-list.board-grid", count: 0
+    assert_select ".view-option[aria-current=page][title=List]"
+
+    get board_path(token: token, view: "grid")
+    assert_select ".board-list.board-grid .check-name", "Shop"
+    assert_select ".bars rect", count: BoardsController::GRID_BAR_DAYS
+    assert_select ".bars[aria-label^=?]", "Last 30 days"
+    assert_select ".view-option[aria-current=page][title=Grid]"
+    assert_select ".view-option[href=?]", board_path(token: token, view: "list")
+
+    get board_path(token: token, view: "nonsense")
+    assert_select ".board-list.board-grid", count: 0
+  end
+
   test "a wrong token is not found" do
     get board_path(token: "x" * 32)
 

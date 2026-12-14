@@ -4,13 +4,13 @@ class DailySummary < ApplicationRecord
   belongs_to :check
 
   # The days shown as bars, oldest first, ending today.
-  def self.bar_days(today = Time.zone.today)
-    (today - (Check::BAR_DAYS - 1))..today
+  def self.bar_days(days: Check::BAR_DAYS, today: Time.zone.today)
+    (today - (days - 1))..today
   end
 
   # { check_id => { day => summary } } for the bar days.
-  def self.for_bars(checks)
-    where(check_id: checks.map(&:id), day: bar_days)
+  def self.for_bars(checks, days: Check::BAR_DAYS)
+    where(check_id: checks.map(&:id), day: bar_days(days: days))
       .group_by(&:check_id)
       .transform_values { |rows| rows.index_by(&:day) }
   end

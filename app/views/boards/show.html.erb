@@ -4,7 +4,10 @@
       <%= render "shared/logo" %>
       <span>Status board</span>
     </h1>
-    <%= render "shared/theme_switch" %>
+    <div class="board-tools">
+      <%= render "boards/view_switch", current: @view %>
+      <%= render "shared/theme_switch" %>
+    </div>
     <% if @checks.any? %>
       <p class="totals"><%= totals_line(@checks) %></p>
     <% end %>
@@ -15,7 +18,7 @@
   <% if @checks.empty? %>
     <p class="muted">Nothing is being watched yet.</p>
   <% else %>
-    <ul class="board-list">
+    <ul class="board-list<%= " board-grid" if @view == "grid" %>">
       <% @checks.each do |check| %>
         <li class="board-row status-<%= check.status %>">
           <div class="board-row-head">
@@ -26,7 +29,7 @@
             </span>
             <span class="board-status"><%= status_label(check.status) %></span>
           </div>
-          <%= render "shared/bars", check: check, summaries: @summaries.fetch(check.id, {}) %>
+          <%= render "shared/bars", check: check, summaries: @summaries.fetch(check.id, {}), days: @bar_days %>
         </li>
       <% end %>
     </ul>

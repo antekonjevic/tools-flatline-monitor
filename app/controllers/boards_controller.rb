@@ -6,9 +6,14 @@ class BoardsController < ApplicationController
 
   layout "board"
 
+  VIEWS = %w[list grid].freeze
+  GRID_BAR_DAYS = 30 # Cards are narrow, so they show fewer, wider bars.
+
   def show
+    @view = VIEWS.include?(params[:view]) ? params[:view] : "list"
     @checks = Check.in_overview_order(Check.all.to_a)
-    @summaries = DailySummary.for_bars(@checks)
+    @bar_days = @view == "grid" ? GRID_BAR_DAYS : Check::BAR_DAYS
+    @summaries = DailySummary.for_bars(@checks, days: @bar_days)
   end
 
   private

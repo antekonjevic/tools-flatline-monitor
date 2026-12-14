@@ -1,8 +1,10 @@
-<%# Locals: check, summaries (day => DailySummary). One SVG, so 90 thin bars stay evenly spaced at any width. %>
-<% uptime = DailySummary.uptime(summaries.values) %>
-<svg class="bars" viewBox="0 0 <%= Check::BAR_DAYS * 4 %> 10" preserveAspectRatio="none" role="img"
-     aria-label="Last <%= Check::BAR_DAYS %> days: <%= uptime ? "#{uptime_text(uptime)} uptime" : "no data yet" %>">
-  <% DailySummary.bar_days.each_with_index do |day, index| %>
+<%# Locals: check, summaries (day => DailySummary), days (optional, defaults to Check::BAR_DAYS). One SVG, so the thin bars stay evenly spaced at any width. %>
+<% days = local_assigns.fetch(:days, Check::BAR_DAYS) %>
+<% bar_days = DailySummary.bar_days(days: days) %>
+<% uptime = DailySummary.uptime(summaries.slice(*bar_days).values) %>
+<svg class="bars" viewBox="0 0 <%= days * 4 %> 10" preserveAspectRatio="none" role="img"
+     aria-label="Last <%= days %> days: <%= uptime ? "#{uptime_text(uptime)} uptime" : "no data yet" %>">
+  <% bar_days.each_with_index do |day, index| %>
     <% summary = summaries[day] %>
     <rect class="bar-<%= summary&.bar_status || "none" %>" x="<%= index * 4 %>" y="0" width="3" height="10"><title><%= bar_title(day, summary) %></title></rect>
   <% end %>

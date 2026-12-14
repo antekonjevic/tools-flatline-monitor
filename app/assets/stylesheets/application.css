@@ -194,7 +194,7 @@ main.container { padding-top: 24px; padding-bottom: 48px; }
 
 /* Theme switch: light, dark, match device */
 
-.theme-switch {
+.theme-switch, .view-switch {
   display: inline-flex;
   flex: none;
   gap: 2px;
@@ -204,7 +204,7 @@ main.container { padding-top: 24px; padding-bottom: 48px; }
   background: var(--surface-muted);
 }
 
-.theme-option {
+.theme-option, .view-option {
   display: grid;
   place-items: center;
   width: 28px;
@@ -216,15 +216,15 @@ main.container { padding-top: 24px; padding-bottom: 48px; }
   color: var(--text-muted);
   cursor: pointer;
 }
-.theme-option svg {
+.theme-option svg, .view-option svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.theme-option:hover { color: var(--text); }
-.theme-option[aria-pressed="true"] {
+.theme-option:hover, .view-option:hover { color: var(--text); text-decoration: none; }
+.theme-option[aria-pressed="true"], .view-option[aria-current="page"] {
   background: var(--surface-raised);
   color: var(--text);
   box-shadow: var(--shadow-raised);
@@ -555,7 +555,7 @@ input[type="text"], input[type="url"], input[type="password"], input[type="numbe
   font: inherit;
 }
 input:focus, select:focus, .button:focus-visible, a:focus-visible, .link-button:focus-visible,
-.theme-option:focus-visible {
+.theme-option:focus-visible, .view-option:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 1px;
 }
@@ -654,6 +654,7 @@ code {
 }
 .board-head .totals { grid-column: 1 / -1; }
 .board-title { font-size: 1.3rem; }
+.board-tools { display: flex; gap: 8px; }
 
 .board-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 
@@ -669,6 +670,12 @@ code {
 .board-row-head .check-names { flex: 1; }
 .board-status { font-size: 0.85rem; font-weight: 600; color: var(--status); white-space: nowrap; }
 .board-row .bars { height: 22px; }
+
+/* Grid layout: compact cards, four to a row */
+.board-list.board-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.board-grid .board-row { padding: 8px 10px; }
+.board-grid .board-row-head { gap: 8px; margin-bottom: 6px; }
+.board-grid .board-row .bars { height: 14px; }
 
 /* A page that's only a message, like a board link that no longer works */
 
@@ -694,6 +701,8 @@ code {
   .check-uptime { grid-area: uptime; }
   .check-state { grid-area: state; padding-left: 20px; }
   .check-row-link .bars { grid-area: bars; height: 20px; }
+
+  .board-list.board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   .page-head .actions { width: 100%; }
 

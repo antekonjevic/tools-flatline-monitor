@@ -41,7 +41,9 @@ module Flatline
         user_name: username, password: ENV["FLATLINE_SMTP_PASSWORD"].presence,
         authentication: (:plain if username),
         # Port 465 is TLS from the start; any other port must offer STARTTLS.
-        tls: port == 465, enable_starttls: port != 465,
+        # enable_starttls_auto is set too: Action Mailer's default turns it on,
+        # and the mail gem refuses it together with tls.
+        tls: port == 465, enable_starttls: port != 465, enable_starttls_auto: false,
         open_timeout: 15, read_timeout: 15
       }
     end
