@@ -5,7 +5,42 @@
 #
 #   git clone https://github.com/<you>/tools-flatline-monitor.git && cd tools-flatline-monitor
 #   sudo bin/install
+#
+# On a server that already has a web server, leave Caddy out and forward the
+# domain to Flatline from that web server:
+#
+#   sudo bin/install --no-caddy
 set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: sudo bin/install [--no-caddy] [--no-hardening]
+
+  --no-caddy      For a server that already has a web server. Caddy is left
+                  alone; Flatline listens on 127.0.0.1:3000 and you forward
+                  your domain to it from your own web server. See "Behind
+                  your own web server" in the README.
+  --no-hardening  For a server that is already set up the way you want it.
+                  The firewall, the SSH settings and automatic updates are
+                  left as they are.
+
+Both choices are remembered, so later runs need no option. To change one
+back, use --caddy or --hardening.
+USAGE
+}
+
+caddy_option=""
+hardening_option=""
+for arg in "$@"; do
+  case "$arg" in
+    --no-caddy) caddy_option=no ;;
+    --caddy) caddy_option=yes ;;
+    --no-hardening) hardening_option=no ;;
+    --hardening) hardening_option=yes ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "Unknown option: $arg" >&2; usage >&2; exit 1 ;;
+  esac
+done
 
 if [[ $EUID -ne 0 ]]; then
   echo "Run this with sudo: sudo bin/install" >&2
@@ -59,36 +94,111 @@ case "$repo_url" in
 esac
 commit="$(git -C "$repo_dir" rev-parse HEAD)"
 
-step "Installing system packages and Caddy (${PRETTY_NAME:-$ID})"
+# Caddy goes in front of Flatline, unless --no-caddy says another web server
+# is there already. The choice is kept in the configuration file, so a later
+# run without the option follows it.
+remembered="$(get_env FLATLINE_CADDY)"
+caddy="${caddy_option:-${remembered:-yes}}"
+[[ "$caddy" == no ]] || caddy=yes
+caddyfile=/etc/caddy/Caddyfile
+
+# The same for the steps that protect the server itself: the firewall, SSH
+# without passwords and automatic security updates. --no-hardening leaves all
+# three as they are, for a server that something else already looks after.
+remembered_hardening="$(get_env FLATLINE_HARDENING)"
+hardening="${hardening_option:-${remembered_hardening:-yes}}"
+[[ "$hardening" == no ]] || hardening=yes
+
+# Two checks, before anything is changed.
+if [[ "$caddy" == yes ]]; then
+  # Only one program can listen on ports 80 and 443. Next to another web
+  # server Caddy can't start, but it would stay set to start at boot, where it
+  # could take the ports first.
+  if ! command -v ss > /dev/null; then
+    echo "The ss command is needed to check ports 80 and 443. Install iproute2 (iproute on Fedora) and run this again." >&2
+    exit 1
+  fi
+  others="$({ ss -Hltnp 'sport = :80 or sport = :443' || true; } | { grep -oE 'users:\(\("[^"]+' || true; } |
+    cut -d'"' -f2 | sort -u | { grep -vx caddy || true; } | paste -sd' ' -)"
+  if [[ -n "$others" ]]; then
+    cat >&2 <<STOP
+Port 80 or 443 on this server is already in use by: $others
+Caddy needs both ports, so this install stopped before changing anything.
+
+To put Flatline behind the web server you already have:
+    sudo bin/install --no-caddy
+That sets up Flatline without Caddy, and you forward your domain to it. Add
+--no-hardening to also leave the firewall, the SSH settings and automatic
+updates as they are. See "Behind your own web server" in the README.
+
+To use Caddy after all, stop and disable the other web server first, then run
+this again.
+STOP
+    exit 1
+  fi
+
+  # A Caddyfile this script didn't write is someone's own Caddy setup, which
+  # the Caddy step would replace. The script's own file names bin/install in
+  # its first line (see config/server/Caddyfile).
+  if [[ -z "$caddy_option$remembered" && -f "$caddyfile" ]] && ! grep -q "by bin/install" "$caddyfile"; then
+    cat >&2 <<STOP
+Caddy is already set up on this server: $caddyfile wasn't written by this
+install, and going on would replace it with one that serves only Flatline.
+Nothing was changed.
+
+To keep your Caddy configuration and add Flatline to it yourself:
+    sudo bin/install --no-caddy
+See "Behind your own web server" in the README.
+
+To replace it with Flatline's:
+    sudo bin/install --caddy
+STOP
+    exit 1
+  fi
+fi
+
+# First, so the choices above are saved before any package is installed: if a
+# later step fails, the next run still knows them.
+step "Creating the deploy user and folders"
+id deploy > /dev/null 2>&1 || useradd --create-home --shell /bin/bash deploy
+install -d -o deploy -g deploy -m 755 "$app" "$app/releases" "$app/shared"
+install -d -o deploy -g deploy -m 700 "$app/shared/storage" /home/deploy/.ssh
+[[ -f /home/deploy/.ssh/authorized_keys ]] || install -o deploy -g deploy -m 600 /dev/null /home/deploy/.ssh/authorized_keys
+[[ -f "$env_file" ]] || install -o deploy -g deploy -m 600 /dev/null "$env_file"
+[[ "$remembered" == "$caddy" ]] || set_env FLATLINE_CADDY "$caddy"
+[[ "$remembered_hardening" == "$hardening" ]] || set_env FLATLINE_HARDENING "$hardening"
+
+# With --no-hardening the firewall and update packages aren't installed
+# either: on Fedora, installing firewalld turns it on at the next boot.
+if [[ "$caddy" == yes ]]; then
+  step "Installing system packages and Caddy (${PRETTY_NAME:-$ID})"
+else
+  step "Installing system packages (${PRETTY_NAME:-$ID})"
+fi
 if [[ "$family" == debian ]]; then
+  packages=(build-essential git curl ca-certificates gnupg pkg-config openssl
+    sqlite3 libsqlite3-dev libssl-dev libyaml-dev zlib1g-dev libffi-dev libreadline-dev libgmp-dev)
+  if [[ "$hardening" == yes ]]; then packages+=(ufw unattended-upgrades); fi
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
-  apt-get install -y -q \
-    build-essential git curl ca-certificates gnupg pkg-config openssl \
-    sqlite3 libsqlite3-dev libssl-dev libyaml-dev zlib1g-dev libffi-dev libreadline-dev libgmp-dev \
-    ufw unattended-upgrades
+  apt-get install -y -q "${packages[@]}"
 
   # Caddy's own repository; Ubuntu's package lags behind.
-  if ! command -v caddy > /dev/null; then
+  if [[ "$caddy" == yes ]] && ! command -v caddy > /dev/null; then
     curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
     apt-get update -q
     apt-get install -y -q caddy
   fi
 else
+  packages=(gcc gcc-c++ make patch bzip2 tar xz git curl ca-certificates openssl pkgconf-pkg-config
+    sqlite sqlite-devel openssl-devel libyaml-devel zlib-devel libffi-devel readline-devel gmp-devel)
+  if [[ "$hardening" == yes ]]; then packages+=(firewalld dnf-automatic); fi
   # Fedora packages Caddy itself.
-  dnf install -y -q \
-    gcc gcc-c++ make patch bzip2 tar xz git curl ca-certificates openssl pkgconf-pkg-config \
-    sqlite sqlite-devel openssl-devel libyaml-devel zlib-devel libffi-devel readline-devel gmp-devel \
-    firewalld dnf-automatic caddy
+  if [[ "$caddy" == yes ]]; then packages+=(caddy); fi
+  dnf install -y -q "${packages[@]}"
 fi
-note "Caddy $(caddy version | cut -d' ' -f1)"
-
-step "Creating the deploy user and folders"
-id deploy > /dev/null 2>&1 || useradd --create-home --shell /bin/bash deploy
-install -d -o deploy -g deploy -m 755 "$app" "$app/releases" "$app/shared"
-install -d -o deploy -g deploy -m 700 "$app/shared/storage" /home/deploy/.ssh
-[[ -f /home/deploy/.ssh/authorized_keys ]] || install -o deploy -g deploy -m 600 /dev/null /home/deploy/.ssh/authorized_keys
+if [[ "$caddy" == yes ]]; then note "Caddy $(caddy version | cut -d' ' -f1)"; fi
 
 step "Installing Ruby $ruby_version with mise (the first time this compiles Ruby and takes a few minutes)"
 [[ -x "$mise_bin" ]] || as_deploy "curl -fsSL https://mise.run | sh"
@@ -96,8 +206,6 @@ as_deploy "$mise_bin settings add idiomatic_version_file_enable_tools ruby 2>/de
 as_deploy "$mise_bin use --global --yes ruby@$ruby_version"
 
 step "Configuration ($env_file)"
-[[ -f "$env_file" ]] || install -o deploy -g deploy -m 600 /dev/null "$env_file"
-
 host="$(get_env FLATLINE_HOST)"
 if [[ -z "$host" ]]; then
   read -r -p "    Domain Flatline will run on (for example status.example.com): " host
@@ -134,14 +242,18 @@ systemctl enable flatline-web flatline-jobs > /dev/null
 
 # Before Caddy is configured, so ports 80 and 443 are open when it asks Let's
 # Encrypt for a certificate.
-step "Firewall: SSH, HTTP and HTTPS only"
-if [[ "$family" == debian ]]; then
+if [[ "$hardening" == no ]]; then
+  step "Firewall, SSH and automatic updates"
+  note "Left as they are (--no-hardening)."
+elif [[ "$family" == debian ]]; then
+  step "Firewall: SSH, HTTP and HTTPS only"
   ufw allow OpenSSH > /dev/null
   ufw allow 80/tcp > /dev/null
   ufw allow 443 > /dev/null
   ufw --force enable > /dev/null
   note "$(ufw status | head -n 1)"
 else
+  step "Firewall: SSH, HTTP and HTTPS only"
   systemctl enable --now firewalld > /dev/null 2>&1
   zone="$(firewall-cmd --get-default-zone)"
   for service in ssh http https; do
@@ -155,18 +267,30 @@ else
 fi
 
 if command -v selinuxenabled > /dev/null && selinuxenabled; then
-  step "SELinux: letting Caddy reach the app"
-  # Caddy runs confined as a web server (httpd_t), and the app's port 3000 isn't
-  # a web port, so Caddy needs permission to connect to it.
+  step "SELinux: letting the web server reach the app"
+  # Caddy runs confined as a web server (httpd_t), as nginx and Apache do, and
+  # the app's port 3000 isn't a web port, so it needs permission to connect.
   setsebool -P httpd_can_network_connect 1
   note "Done. (The services themselves start through bash; see config/server/*.service.)"
 fi
 
-step "Configuring Caddy"
-sed "s/FLATLINE_HOST/$host/" "$repo_dir/config/server/Caddyfile" > /etc/caddy/Caddyfile
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -n 1
-systemctl enable caddy > /dev/null
-systemctl reload-or-restart caddy
+if [[ "$caddy" == yes ]]; then
+  step "Configuring Caddy"
+  sed "s/FLATLINE_HOST/$host/" "$repo_dir/config/server/Caddyfile" > "$caddyfile"
+  caddy validate --config "$caddyfile" --adapter caddyfile 2>&1 | tail -n 1
+  systemctl enable caddy > /dev/null
+  systemctl reload-or-restart caddy
+  # systemd reports Caddy as started even when it gives up a moment later,
+  # for example because a port is taken.
+  sleep 2
+  if ! systemctl is-active --quiet caddy; then
+    echo "Caddy didn't stay running. The reason is in: journalctl -u caddy -e" >&2
+    exit 1
+  fi
+else
+  step "Web server"
+  note "Caddy is left alone (--no-caddy). Your own web server forwards $host to Flatline."
+fi
 
 step "Deploying $commit"
 sudo -u deploy -H bash -s -- "$commit" "$repo_url" < "$repo_dir/bin/deploy"
@@ -203,46 +327,48 @@ else
   note "The deploy user already has a key."
 fi
 
-step "SSH: keys only"
-has_keys=false
-for keys in /root/.ssh/authorized_keys "/home/${SUDO_USER:-root}/.ssh/authorized_keys"; do
-  [[ -s "$keys" ]] && has_keys=true
-done
-if [[ "$has_keys" == true ]]; then
-  cat > /etc/ssh/sshd_config.d/10-flatline.conf <<'SSHD'
+if [[ "$hardening" == yes ]]; then
+  step "SSH: keys only"
+  has_keys=false
+  for keys in /root/.ssh/authorized_keys "/home/${SUDO_USER:-root}/.ssh/authorized_keys"; do
+    [[ -s "$keys" ]] && has_keys=true
+  done
+  if [[ "$has_keys" == true ]]; then
+    cat > /etc/ssh/sshd_config.d/10-flatline.conf <<'SSHD'
 # Written by Flatline's bin/install.
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 SSHD
-  sshd -t
-  # The service is "sshd" on Fedora and "ssh" on Ubuntu.
-  systemctl reload sshd 2> /dev/null || systemctl reload ssh
-  note "Password logins are off."
-else
-  note "Skipped: no SSH key found for root or ${SUDO_USER:-root}, so turning off passwords would lock you out."
-  note "Add your key to ~/.ssh/authorized_keys and run this script again."
-fi
+    sshd -t
+    # The service is "sshd" on Fedora and "ssh" on Ubuntu.
+    systemctl reload sshd 2> /dev/null || systemctl reload ssh
+    note "Password logins are off."
+  else
+    note "Skipped: no SSH key found for root or ${SUDO_USER:-root}, so turning off passwords would lock you out."
+    note "Add your key to ~/.ssh/authorized_keys and run this script again."
+  fi
 
-step "Automatic security updates"
-if [[ "$family" == debian ]]; then
-  cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
+  step "Automatic security updates"
+  if [[ "$family" == debian ]]; then
+    cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT
-  systemctl enable --now unattended-upgrades > /dev/null
-else
-  # dnf5's drop-in folder; the distribution's own automatic.conf is left alone.
-  install -d /etc/dnf/automatic.conf.d
-  cat > /etc/dnf/automatic.conf.d/flatline.conf <<'DNF'
+    systemctl enable --now unattended-upgrades > /dev/null
+  else
+    # dnf5's drop-in folder; the distribution's own automatic.conf is left alone.
+    install -d /etc/dnf/automatic.conf.d
+    cat > /etc/dnf/automatic.conf.d/flatline.conf <<'DNF'
 # Written by Flatline's bin/install.
 [commands]
 upgrade_type = security
 apply_updates = yes
 DNF
-  systemctl enable --now dnf5-automatic.timer > /dev/null 2>&1 || systemctl enable --now dnf-automatic.timer > /dev/null
+    systemctl enable --now dnf5-automatic.timer > /dev/null 2>&1 || systemctl enable --now dnf-automatic.timer > /dev/null
+  fi
+  note "On."
 fi
-note "On."
 
 step "Logs"
 install -d /etc/systemd/journald.conf.d
@@ -255,8 +381,25 @@ note "In the system journal: journalctl -u flatline-web -u flatline-jobs"
 
 host_key="$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
 step "Done"
+if [[ "$caddy" == yes ]]; then
+  note "Flatline is running at https://$host (once DNS points here)."
+else
+  cat <<DONE
+    Flatline is running on this server at http://127.0.0.1:3000. To open it at
+    https://$host, forward that address to it from your web server, keeping
+    the Host header. "Behind your own web server" in the README has examples.
+DONE
+  # Left behind by an earlier install, most likely. Caddy isn't touched here.
+  if systemctl is-enabled --quiet caddy 2> /dev/null && ! systemctl is-active --quiet caddy; then
+    cat <<DONE
+
+    Caddy is set to start at boot but isn't running. After a reboot it could
+    take ports 80 and 443 before your web server does. To turn that off:
+      sudo systemctl disable caddy
+DONE
+  fi
+fi
 cat <<DONE
-    Flatline is running at https://$host (once DNS points here).
 
     For deploys from GitHub Actions, add these repository secrets:
       DEPLOY_HOST         $host (or this server's IP address)

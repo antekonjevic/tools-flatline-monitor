@@ -15,6 +15,7 @@ Built with Rails 8.1, SQLite and Solid Queue. No Node and no build step.
 ## Contents
 
 - [Run your own Flatline](#run-your-own-flatline)
+- [Behind your own web server](#behind-your-own-web-server)
 - [How deploys work](#how-deploys-work)
 - [Updating](#updating)
 - [Resetting the password](#resetting-the-password)
@@ -29,6 +30,8 @@ Built with Rails 8.1, SQLite and Solid Queue. No Node and no build step.
 ## Run your own Flatline
 
 You need a GitHub account, a fresh **Ubuntu 24.04 or 26.04 LTS** (or **Fedora**) server with at least 1 GB of RAM that you can reach over SSH, and a (sub)domain whose DNS you control. It takes about 20 minutes, most of it the install compiling Ruby. Every push to your fork's `main` then deploys to your server.
+
+A server that already has a web server on it works too: follow the steps below with the changes in [Behind your own web server](#behind-your-own-web-server).
 
 ### 1. Fork this repo and turn on Actions
 
@@ -75,6 +78,8 @@ Logged in as root, run `bin/install` without `sudo`. It asks for:
 | Owner password | At least 12 characters; only a hash of it is stored |
 | Deploy key | The contents of `flatline_deploy.pub` |
 
+If something else on the server already uses port 80 or 443, or Caddy is there with a configuration of its own, the install stops before changing anything and points to [`--no-caddy`](#behind-your-own-web-server).
+
 Then it installs system packages, [Caddy](https://caddyserver.com) and Ruby (through [mise](https://mise.jdx.dev)); creates a `deploy` user; writes the configuration file, the Caddy config and two systemd services (`flatline-web` and `flatline-jobs`); deploys the current commit; and lets only SSH, HTTP and HTTPS through the firewall, turns off SSH passwords and turns on automatic security updates. If something fails, fix it and run it again: it only asks for what's missing.
 
 It uses each system's own tools: `apt`, `ufw` and `unattended-upgrades` on Ubuntu; `dnf`, `firewalld` and `dnf-automatic` on Fedora. On Fedora, SELinux stays on: the install only allows Caddy to connect to the app (`httpd_can_network_connect`), and it closes the Cockpit web console that Fedora Server opens by default.
@@ -112,6 +117,56 @@ The JSON export under **Import & export** saves only settings (with heartbeat to
 sqlite3 ~/flatline/shared/storage/production.sqlite3 ".backup '/home/deploy/flatline-backup.sqlite3'"
 ```
 
+## Behind your own web server
+
+On a server where nginx, Apache, your own Caddy or a container proxy already uses ports 80 and 443, install Flatline without Caddy:
+
+```sh
+sudo bin/install --no-caddy
+```
+
+Flatline then listens on `127.0.0.1:3000`, and your web server takes the domain, HTTPS and the certificate. Caddy is never installed, configured, enabled or started. Everything else is the same as in the steps above.
+
+That includes the firewall, which then lets through only SSH, HTTP and HTTPS. If the server has other things on it, or is already set up the way you want it, add `--no-hardening`:
+
+```sh
+sudo bin/install --no-caddy --no-hardening
+```
+
+With it the install leaves the firewall, the SSH settings and automatic updates as they are, and only sets up Flatline. It doesn't undo what an earlier run turned on. The two options are independent, so `--no-hardening` also works on its own.
+
+Both choices are saved in the configuration file (`FLATLINE_CADDY='no'`, `FLATLINE_HARDENING='no'`), so later runs of `bin/install` follow them without the options. To change one back, run the install with `--caddy` or `--hardening`.
+
+Your web server has to:
+
+- forward every request for your domain to `http://127.0.0.1:3000`;
+- keep the `Host` header. Flatline only answers requests for its own domain (`FLATLINE_HOST`) and refuses the rest with an empty `403`; `journalctl -u flatline-web` then shows `Blocked hosts`;
+- pass the visitor's address in `X-Forwarded-For`. The sign-in page limits attempts per address, and without the header every visitor counts as one;
+- serve the domain over HTTPS. Flatline treats every request as HTTPS: its cookies only work over HTTPS, and it tells browsers to always use it.
+
+With nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name status.example.com;
+    # ssl_certificate and ssl_certificate_key: your certificate for the domain
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+With your own Caddy, copy the site block from [`config/server/Caddyfile`](config/server/Caddyfile) into your Caddyfile, with your domain in place of `FLATLINE_HOST`. With Apache, use `ProxyPass` together with `ProxyPreserveHost On`.
+
+To check Flatline without the web server, ask it on the server: `curl -i http://127.0.0.1:3000/up` answers `200`.
+
+**If the install set up Caddy before** and another web server has taken over since, turn Caddy off with `sudo systemctl disable --now caddy`, then run `sudo bin/install --no-caddy` once. Caddy left installed but switched on could take the ports from your web server after a reboot.
+
 ## How deploys work
 
 Every push to `main`, and every manual run from the Actions tab, runs the tests, RuboCop, Brakeman and the dependency audits. If they pass, GitHub Actions connects to the server over SSH as the `deploy` user and runs `bin/deploy` for that commit. It fetches the commit into a new release folder, links the shared storage and configuration into it, installs gems, precompiles assets, migrates the databases, switches `current` to it and restarts both services. The worker finishes the checks it's running before it stops.
@@ -131,6 +186,8 @@ cd tools-flatline-monitor
 git pull
 sudo bin/install
 ```
+
+The install remembers `--no-caddy` and `--no-hardening`, so this is the same command after either.
 
 ## Resetting the password
 
@@ -169,6 +226,8 @@ All settings live in `/home/deploy/flatline/shared/flatline.env`, which is never
 | `FLATLINE_PASSWORD_DIGEST` | A hash of the owner's password, from `bin/rails flatline:password` |
 | `SECRET_KEY_BASE` | Rails' secret key, generated during install |
 | `FLATLINE_TIME_ZONE` | Time zone for showing times and counting days, e.g. `Europe/Amsterdam` (UTC by default) |
+| `FLATLINE_CADDY` | Written by the install, and read only by it: `yes` when it set up Caddy, `no` after `bin/install --no-caddy`. See [Behind your own web server](#behind-your-own-web-server). |
+| `FLATLINE_HARDENING` | The same for the firewall, SSH and automatic updates: `no` after `bin/install --no-hardening`. |
 | `FLATLINE_REPOSITORY_URL` | Optional. The repo linked from the `User-Agent` that checks send, so website owners can see what's visiting them. Set it to your fork's URL if you've changed how Flatline behaves; it defaults to the original repo. |
 | `FLATLINE_SMTP_HOST` | Optional. The SMTP server for email alerts, e.g. `smtp.example.com`. Email alerts are on when this, `FLATLINE_ALERT_FROM` and `FLATLINE_ALERT_TO` are set. |
 | `FLATLINE_SMTP_PORT` | Optional. `587` by default, which must offer STARTTLS; `465` uses TLS from the start. |

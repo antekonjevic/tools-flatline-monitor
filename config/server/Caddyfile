@@ -1,5 +1,9 @@
 # Installed to /etc/caddy/Caddyfile by bin/install, with the real domain.
 # Caddy gets and renews HTTPS certificates from Let's Encrypt on its own.
+#
+# Keep the first line as it is: bin/install recognises its own file by it, and
+# refuses to replace a Caddyfile it didn't write. With your own Caddy
+# (bin/install --no-caddy), copy the block below into your Caddyfile.
 FLATLINE_HOST {
 	encode zstd gzip
 

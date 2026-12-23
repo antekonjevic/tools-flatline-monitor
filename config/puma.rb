@@ -29,7 +29,8 @@ threads_count = ENV.fetch("RAILS_MAX_THREADS", 3)
 threads threads_count, threads_count
 
 # Specifies the `port` that Puma will listen on to receive requests; default is 3000.
-# Caddy sits in front and talks to Puma over localhost only.
+# The web server in front (Caddy, or your own with bin/install --no-caddy)
+# talks to Puma over localhost only.
 port ENV.fetch("PORT", 3000), ENV.fetch("BINDING", "127.0.0.1")
 
 # Allow puma to be restarted by `bin/rails restart` command.
